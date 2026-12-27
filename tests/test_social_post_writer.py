@@ -130,7 +130,21 @@ class PostCheckTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.checker.count_xiaohongshu_title(title), count)
 
-    def test_xiaohongshu_platform_changes_only_the_title_count(self):
+    def test_xiaohongshu_body_count_matches_the_web_editor(self):
+        # The rule reproduces three counts read from the live editor: 571 and 585 for one
+        # note before and after seven emoji went in, and 904 for an earlier note. A body
+        # near 1,000 by the default count can already be over the editor's limit.
+        vectors = [
+            ("正文 a b", 6),  # spaces count
+            ("第一段\n\n第二段", 6),  # line breaks do not
+            ("最佳🏆", 4),  # an emoji outside the basic plane counts 2
+            ("正文\n\n#牛排 #烤章鱼", 11),  # the picker leaves a space after the last topic
+        ]
+        for body, count in vectors:
+            with self.subTest(body=body):
+                self.assertEqual(self.checker.count_xiaohongshu_body(body), count)
+
+    def test_xiaohongshu_platform_counts_title_and_body_as_the_publisher_does(self):
         for title, code in [("字" * 19 + "ab", 0), ("字" * 19 + "abc", 1)]:
             with self.subTest(title=title):
                 result = self.run_checker(
@@ -140,9 +154,18 @@ class PostCheckTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, code, result.stderr)
                 report = json.loads(result.stdout)
-                self.assertEqual(report["counts"], {"title": 20 + code, "body": 4})
+                self.assertEqual(report["counts"], {"title": 20 + code, "body": 6})
                 self.assertIn("title: Xiaohongshu", report["counting_convention"])
-                self.assertIn("body: Unicode code points", report["counting_convention"])
+                self.assertIn("body: Xiaohongshu", report["counting_convention"])
+
+    def test_xiaohongshu_body_limit_fails_a_body_the_default_count_passes(self):
+        body = "a b " * 300  # 600 without whitespace, 1,200 in the editor
+        self.assertEqual(self.run_checker(
+            {"body.txt": body}, ["--body-file", "body.txt", "--max-body", "1000"]).returncode, 0)
+        self.assertEqual(self.run_checker(
+            {"body.txt": body},
+            ["--platform", "xiaohongshu", "--body-file", "body.txt", "--max-body", "1000"],
+        ).returncode, 1)
 
     def test_coverage_command_reports_mismatch_without_echoing_private_text(self):
         result = self.run_checker(

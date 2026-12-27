@@ -80,6 +80,20 @@ def count_xiaohongshu_title(text):
     return -(-halves // 2)
 
 
+def count_xiaohongshu_body(text):
+    """Count a body, topics included, the way the Xiaohongshu web editor does against 1,000.
+
+    Inferred from three counts read in the live editor on 2026-12-16 and 2026-12-27, which
+    it reproduces exactly; not read from the publisher's code. Every UTF-16 code unit
+    counts 1, so most emoji count 2. Spaces count and line breaks do not. The topic picker
+    leaves a space after each linked topic, so a body that ends in a topic counts one more.
+    """
+    text = text.rstrip()
+    units = sum(2 if ord(character) > 0xFFFF else 1
+                for character in text if character not in "\r\n")
+    return units + bool(re.search(r"(?:^|\s)#\S+$", text))
+
+
 # The counter for each field a platform counts in its own way, and how to describe it.
 PLATFORM_COUNTERS = {
     "x": {
@@ -92,6 +106,9 @@ PLATFORM_COUNTERS = {
         "title": (count_xiaohongshu_title, "Xiaohongshu web publisher title count: an ASCII "
                   "character is half, any other UTF-16 code unit is 1, rounded up; the "
                   "phone app's count is unconfirmed"),
+        "body": (count_xiaohongshu_body, "Xiaohongshu web editor body count, inferred from "
+                 "three live counts: every UTF-16 code unit is 1, spaces count, line breaks "
+                 "do not, and a body ending in a topic counts one more"),
     },
 }
 
@@ -131,7 +148,8 @@ def main():
     parser.add_argument(
         "--platform", choices=sorted(PLATFORM_COUNTERS),
         help="count as this platform does: x weighs the body as X does (limit 280); "
-             "xiaohongshu counts the title as the web publisher does (limit 20). "
+             "xiaohongshu counts the title (limit 20) and the body with its topics "
+             "(limit 1000) as the web publisher does. "
              "No limit is applied unless --max-title or --max-body is given.",
     )
     parser.add_argument("--source-segments", type=Path, help="frozen public text segments as JSON")

@@ -22,8 +22,8 @@ The last version adds no facts. It only puts them in order and lets one lead to 
 
 - Media: 1 to 18 images, or one video. Never both, and never text alone. Hard limit. The first image is the cover. [xhs.postNote](https://miniapp.xiaohongshu.com/doc/DC604617)
 - Title: 20 characters. Hard limit. The web publisher counts an ASCII character as half and most emoji as 2, so 20 Chinese characters or 40 Latin letters fit (publisher code). The phone app's count is unconfirmed. Keep the title within 20 by the web rule, and check it with `scripts/check_post.py --platform xiaohongshu --title-file title.txt --max-title 20`.
-- Body: 1,000 characters. Hard limit. Topics are stored inside the body, and whether they count toward the 1,000 is unconfirmed, so keep text plus topics under 1,000. A longer 长文 format exists for some accounts. Write for 1,000 unless the user confirms they have it.
-- Counting the body: how the publisher counts toward 1,000 is unconfirmed. `scripts/check_post.py` counts the body's code points without whitespace, which may differ from the platform's counter. When a body is close to the limit, check the live editor.
+- Body: 1,000 characters. Hard limit. Topics are stored inside the body and count toward the 1,000. A longer 长文 format exists for some accounts. Write for 1,000 unless the user confirms they have it.
+- Counting the body: the web editor counts spaces but not line breaks, most emoji as 2, and one more for the space the picker leaves after the last topic. This rule is inferred from three counts read in the live editor (904 on 2026-12-16, 571 and 585 on 2026-12-27), which it reproduces exactly; it was not read from the publisher's code. Check the body with its topics using `scripts/check_post.py --platform xiaohongshu --body-file body.txt --max-body 1000`, and read the editor's own count before publishing.
 - Topics: typed inside the body, with no separate field. The web publisher allows 10 per note (publisher code). Plan for 10 at most.
 - Image shape: no ratio is enforced. The official [e-commerce course](https://school.xiaohongshu.com/lesson/normal/af0fe7e97bb0433fac9da5d1df52b07f) recommends a 3:4 cover and one ratio for every image in the note. Default to 3:4 throughout, and keep the cover's text and subject away from the top and bottom edges.
 - Declarations: the publisher offers the labels 「笔记含AI合成内容」 and 「内容包含营销广告」 (publisher code). Tell the user to apply each one that is true. Undeclared AI content gets limited distribution, according to a [press report](https://www.thepaper.cn/newsDetail_forward_32599956) of the platform's announcement.
@@ -127,7 +127,10 @@ Check these once, before opening the editor:
 
 - Which browser you can control holds the author's sign-in, and which creator site they use: creator.xiaohongshu.com and creator.rednote.com sign in separately.
 - The upload files exist in a format and size the editor takes. Export them with the render, for example as JPGs under 10 MB, not at publish time.
-- The body plus topics leaves room under 1,000. One post counted 768 with `scripts/check_post.py` and 904 in the editor, topics included.
+- The body plus topics is under 1,000 by `scripts/check_post.py --platform xiaohongshu`. Without `--platform`, the script leaves out spaces and undercounts: one note counted 528 that way and 571 in the editor.
+- The copy is settled, emoji included. Any change after the editor is filled means retyping the body and linking every topic again.
+
+In the editor, type the topics last, in their final order, and pick each from the picker. When the picker has no candidate and offers 新建话题, the topic would be new and have no views: drop it or ask the author, and do not create it unasked. Fix a mistyped topic by deleting backward from its end; a forward delete removes the linked topics after it.
 
 ## Limits of this evidence
 
