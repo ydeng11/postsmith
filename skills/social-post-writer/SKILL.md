@@ -42,6 +42,8 @@ Each pass through this loop ends with something the user can react to, because p
 
 Size the drafts to the post. Show whole drafts when one is short: a post for X, a caption, a title with its cover line. For a long body or a multi-image plan, show each angle as its title or cover plus its opening lines, and write the chosen one in full. On Xiaohongshu, Instagram and Pinterest a draft includes what the cover or first image shows. When the user asks for exactly one post, a package or files, do steps 1 to 3 yourself, deliver the strongest draft, and add one line naming another angle you would try.
 
+When the user brings photos and no words, the photos are the material. Read them, then in the same turn write the copy file for the angle you would post: the draft says what the photos show, with a `{{问：…}}` wherever only the author knows the name, the price or the verdict. Name the other angles in a line each. One reply from the author then picks the angle and fills the gaps.
+
 When the user brings a draft, the draft is the material. Say which line the post is really about, return a version built around that line that keeps their best wording, and add one bolder alternative. Every draft keeps the author's stance and anything they fixed, such as a title, a phrase or a length. Angle and form are what vary.
 
 ## Take the risk in the writing
@@ -105,7 +107,7 @@ Check the revised text against the notes again, since smoothing is where invente
 Notes usually keep the facts and lose what made the day worth posting. Help the author recover it; never supply it yourself.
 
 - **Ask where it changes the post,** in this order: the author's own bare verdicts and “expected X, found Y” lines (“一开始没抱什么期待”, “沙踩着很舒服”); a turn in the story with no reaction; a card whose photo says more than its text. A comparison already in the notes can still be sharpened (“像拳头” may become something more vivid); ask for one rather than skipping it.
-- **Ask beside the line, not in chat.** When there is a copy file the author edits, put each question in it next to the line it serves, as `{{问：…}}`, and let the author answer in place. A question in chat tends to get a one-line reply; a question next to the sentence tends to get a sentence. Without a copy file, list the questions after the drafts, each naming the line it serves. Ask at most one per card and three per round, plus one post-level question in the caption block: what they would tell a friend going next week.
+- **Ask beside the line, not in chat.** When there is a copy file the author edits, put each question in it next to the line it serves, as `{{问：…}}`, and let the author answer in place. A question in chat tends to get a one-line reply; a question next to the sentence tends to get a sentence. Without a copy file, list the questions after the drafts, each naming the line it serves. Ask at most one per card and three per round, plus one post-level question in the caption block: what they would tell a friend going next week. When the author has given photos and no words, ask one per photo instead, covering what it is and what they thought of it.
 - **Make each question concrete and easy to answer from memory.** Ask for one of these:
   - a sense detail: what it tasted, felt, or sounded like (“brisket 嫩到什么程度？叉子一碰就散吗？”);
   - a comparison the reader knows, for a size, a price, or a place (“colossal 拿在手里像什么？”);
@@ -146,6 +148,14 @@ Deliver only the requested components: for example, title options, body, cover l
 Keep private notes and sources separate from public copy. For a package delivered as files, use one simple editable source for title, body, cover line, and topics, with research notes clearly separated, and derive upload text from its latest version so a manual edit is not lost. Public text files contain only the requested public content, without source-review notes, labels, or private background carried over. Keep agent working artifacts in a hidden working directory within the project; preserve requested output locations.
 
 Read [image-packages.md](references/image-packages.md) when the user asks for image cards or a carousel to be made. Establish full text, highlights, or a split between cards and caption from the brief, or ask if the difference is unresolved. Use available design/rendering tools without requiring another particular skill. Planning in words what the media shows is part of drafting for the media-first platforms; rendering images and source research happen only on request. Select readable dimensions and pagination for the actual brief, verifying platform compatibility when needed. Keep the provenance of sourced images in a separate source record unless visible attribution is requested or required. Sourcing an image does not establish a license to reuse it; honor attribution requirements and never present sourced imagery as the author's own.
+
+Prepare the author's own photos once, in image order, when they are HEIC or will be uploaded:
+
+```bash
+python3 <skill-dir>/scripts/prepare_photos.py IMG_1.HEIC IMG_2.HEIC --out <post-folder> --max-mb 10
+```
+
+It writes a small JPEG of each to `<post-folder>/.work/view/` for you to read and a full-size JPEG to `<post-folder>/upload/` for the editor, and leaves the originals unchanged. It needs macOS `sips`, which fails inside a sandboxed shell, so run it outside the sandbox.
 
 Use code for counts and text preservation. State a count beside a draft only when the script returned it for that exact text, and count again after changing a word. Resolve `<skill-dir>` to this skill's directory:
 

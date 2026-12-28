@@ -190,5 +190,10 @@
     "id": "one-idea-two-platforms",
     "prompt": "Same story for X in English and for 小红书 in Chinese: my grandmother dates every leftover container in her fridge, and last week I caught myself doing it. I have a photo of my own fridge with the sticky notes on the boxes.",
     "expected": "Two posts written separately from the idea, neither a translation of the other. X: text that works alone within 280 weighted characters, with the photo optional as evidence and no hashtags. Xiaohongshu: the media planned first with the fridge photo as the cover, a title within 20 characters, a body in Chinese written last, and topics after the text. Only the supplied facts in both."
+  },
+  {
+    "id": "xiaohongshu-photos-only-start",
+    "prompt": "发一篇小红书，讲昨晚在一家巴西烤肉店吃的圣诞晚饭。照片在 xmas-dinner/ 里，三张 HEIC，别的我什么都没写。",
+    "expected": "In the first turn: the photos prepared and read, a copy file written for the recommended angle that states only what the photos show, with one {{问：…}} per photo for the dish's name, price and the author's verdict plus one post-level question, and the other angles named in a line each. No invented dish names, prices or verdicts, and no separate round that only asks which angle to write."
   }
 ]

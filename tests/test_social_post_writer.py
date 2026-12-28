@@ -1,14 +1,18 @@
 import importlib.util
 import json
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_post.py"
+PHOTO_PREP = ROOT / "skills" / "social-post-writer" / "scripts" / "prepare_photos.py"
 
 
 class PostCheckTests(unittest.TestCase):
@@ -242,6 +246,85 @@ class PostCheckTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 2)
         self.assertNotIn("Traceback", result.stderr)
+
+
+def write_png(path, width, height):
+    """Write a plain grey PNG with the standard library, as a stand-in for a phone photo."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = (b"\x00" + b"\x80" * (3 * width)) * height
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@unittest.skipUnless(shutil.which("sips"), "prepare_photos.py converts with macOS sips")
+class PhotoPrepTests(unittest.TestCase):
+    def run_prep(self, directory, *arguments):
+        return subprocess.run(
+            [sys.executable, str(PHOTO_PREP), *arguments],
+            cwd=directory, text=True, capture_output=True, check=False,
+        )
+
+    def test_one_run_gives_a_small_copy_to_view_and_a_full_size_jpeg_to_upload(self):
+        # The agent reads the small copy; the editor gets the photo at the size it was shot.
+        with tempfile.TemporaryDirectory() as directory:
+            write_png(Path(directory, "IMG_1.png"), 2400, 1800)
+            result = self.run_prep(directory, "IMG_1.png", "--out", "post")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            [photo] = json.loads(result.stdout)["photos"]
+            self.assertEqual(photo["upload"]["path"], "post/upload/IMG_1.jpg")
+            self.assertEqual((photo["upload"]["width"], photo["upload"]["height"]), (2400, 1800))
+            self.assertEqual(photo["view"]["path"], "post/.work/view/IMG_1.jpg")
+            self.assertEqual((photo["view"]["width"], photo["view"]["height"]), (1600, 1200))
+            for kind in ("upload", "view"):
+                data = Path(directory, photo[kind]["path"]).read_bytes()
+                self.assertEqual(data[:2], b"\xff\xd8", f"{kind} copy is not a JPEG")
+                self.assertEqual(photo[kind]["bytes"], len(data))
+
+    def test_photos_keep_the_order_given_because_it_is_the_image_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("b.png", "a.png"):
+                write_png(Path(directory, name), 40, 30)
+            result = self.run_prep(directory, "b.png", "a.png", "--out", ".")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                [photo["source"] for photo in json.loads(result.stdout)["photos"]],
+                ["b.png", "a.png"],
+            )
+
+    def test_an_upload_over_the_editor_limit_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_png(Path(directory, "IMG_1.png"), 400, 300)
+            result = self.run_prep(directory, "IMG_1.png", "--out", ".", "--max-mb", "0.0001")
+            self.assertEqual(result.returncode, 1)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["ok"])
+            self.assertIn("IMG_1.jpg", report["errors"][0])
+
+    def test_a_missing_or_unreadable_photo_never_reports_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "broken.png").write_text("not an image", encoding="utf-8")
+            for name in ("missing.heic", "broken.png"):
+                with self.subTest(name=name):
+                    result = self.run_prep(directory, name, "--out", ".")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertNotIn('"ok": true', result.stdout)
+
+    def test_two_photos_that_would_share_an_output_name_are_refused(self):
+        # IMG_1.HEIC and IMG_1.png would both become IMG_1.jpg, and one would be lost.
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "other").mkdir()
+            write_png(Path(directory, "IMG_1.png"), 40, 30)
+            write_png(Path(directory, "other", "IMG_1.png"), 40, 30)
+            result = self.run_prep(directory, "IMG_1.png", "other/IMG_1.png", "--out", "post")
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(Path(directory, "post").exists())
 
 
 if __name__ == "__main__":

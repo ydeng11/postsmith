@@ -126,7 +126,7 @@ First decide where the content lives. When the words are the content, look at th
 Check these once, before opening the editor:
 
 - Which browser you can control holds the author's sign-in, and which creator site they use: creator.xiaohongshu.com and creator.rednote.com sign in separately.
-- The upload files exist in a format and size the editor takes. Export them with the render, for example as JPGs under 10 MB, not at publish time.
+- The upload files exist in a format and size the editor takes. Export them with the render, for example as JPGs under 10 MB, not at publish time. For the author's own photos, `scripts/prepare_photos.py --max-mb 10` writes them.
 - The body plus topics is under 1,000 by `scripts/check_post.py --platform xiaohongshu`. Without `--platform`, the script leaves out spaces and undercounts: one note counted 528 that way and 571 in the editor.
 - The copy is settled, emoji included. Any change after the editor is filled means retyping the body and linking every topic again.
 
