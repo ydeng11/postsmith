@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_post.py"
 PHOTO_PREP = ROOT / "skills" / "social-post-writer" / "scripts" / "prepare_photos.py"
 PATTERN_CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_patterns.py"
+AUTHOR_RANKER = ROOT / "skills" / "social-post-writer" / "scripts" / "rank_authors.py"
 NOTE_REVIEW = ROOT / "skills" / "social-post-writer" / "scripts" / "review_notes.py"
 CARD_CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_cards.py"
 
@@ -384,7 +385,8 @@ class PhotoPrepTests(unittest.TestCase):
 
 
 def pattern_entry(name="结论先行清单", seen_in="3 posts by 2 authors, read 2026-11-02 to 2026-12-20",
-                  sources=3, shape="the title gives the verdict and each item opens with its own."):
+                  sources=3, shape="the title gives the verdict and each item opens with its own.",
+                  repeated_by=()):
     """One entry of a project's patterns file, in the fields the shipped templates use."""
     lines = [
         f"### {name}",
@@ -393,8 +395,10 @@ def pattern_entry(name="结论先行清单", seen_in="3 posts by 2 authors, read
         f"- Shape: {shape}",
         f"- Seen in: {seen_in}",
         "- Why it worked: the reader gets the answer before the reasons.",
-        "- Sources:",
     ]
+    if repeated_by:
+        lines += ["- Repeated by:", *(f"  - {item}" for item in repeated_by)]
+    lines.append("- Sources:")
     lines += [f"  - https://example.com/post/{index} (author {index}), read 2026-11-02, note"
               for index in range(1, sources + 1)]
     return "\n".join(lines) + "\n"
@@ -521,6 +525,67 @@ class PatternCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Sources", result.exported)
 
+    def test_an_author_who_repeats_the_form_can_stand_in_for_the_third_post(self):
+        # A form one author keeps getting results from is stronger evidence than a third
+        # post read, but a second author is still needed: alone it is that author's habit.
+        strong = "8 of 30 posts seen, 19,623 followers, median 0.04 likes per follower"
+        two_by_two = dict(seen_in="2 posts by 2 authors, read 2026-12-28", sources=2)
+        cases = {
+            "repeated and strong": (dict(two_by_two, repeated_by=[strong]), True),
+            "repeated too few times": (dict(two_by_two, repeated_by=[
+                "3 of 30 posts seen, 19,623 followers, median 0.04 likes per follower"]), False),
+            "repeated without results": (dict(two_by_two, repeated_by=[
+                "8 of 30 posts seen, 539,913 followers, median 0.004 likes per follower"]), False),
+            "too small an account to trust the rate": (dict(two_by_two, repeated_by=[
+                "8 of 30 posts seen, 58 followers, median 2.29 likes per follower"]), False),
+            "no second author": (dict(seen_in="2 posts by 1 author, read 2026-12-28", sources=2,
+                                      repeated_by=[strong]), False),
+            "no repeat recorded": (two_by_two, False),
+        }
+        for name, (arguments, expected) in cases.items():
+            with self.subTest(name=name):
+                result = self.run_patterns(patterns_file(pattern_entry(**arguments)))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.entries(result)["结论先行清单"]["meets_bar"], expected)
+
+    def test_a_repeat_count_can_be_a_stated_minimum(self):
+        # A profile is often read in part; a floor that says so beats a count that looks exact.
+        repeat = "at least 7 of 26 posts seen, 4,455 followers, median 0.10 likes per follower"
+        result = self.run_patterns(
+            patterns_file(pattern_entry(seen_in="2 posts by 2 authors, read 2026-12-28",
+                                        sources=2, repeated_by=[repeat])),
+            "--export", "结论先行清单", "--out", "share.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.entries(result)["结论先行清单"]["meets_bar"])
+        self.assertIn("  - " + repeat, result.exported)
+
+    def test_a_repeat_record_that_cannot_be_read_as_numbers_fails(self):
+        broken = {
+            "prose": ["most of their posts look like this"],
+            "more of the form than posts seen": [
+                "31 of 30 posts seen, 4,455 followers, median 0.10 likes per follower"],
+            "more records than authors": [
+                "8 of 30 posts seen, 4,455 followers, median 0.10 likes per follower"] * 3,
+            "names the author": [
+                "某作者, 8 of 30 posts seen, 4,455 followers, median 0.10 likes per follower"],
+        }
+        for name, repeated_by in broken.items():
+            with self.subTest(name=name):
+                result = self.run_patterns(patterns_file(pattern_entry(repeated_by=repeated_by)))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_export_keeps_the_repeat_numbers_because_they_name_nobody(self):
+        # Sources go, so these numbers are the only evidence of results a shared entry keeps.
+        repeat = "8 of 30 posts seen, 19,623 followers, median 0.04 likes per follower"
+        result = self.run_patterns(
+            patterns_file(pattern_entry(seen_in="2 posts by 2 authors, read 2026-12-28",
+                                        sources=2, repeated_by=[repeat])),
+            "--export", "结论先行清单", "--out", "share.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("- Repeated by:\n  - " + repeat, result.exported)
+        self.assertNotIn("Sources", result.exported)
+        self.assertNotIn("example.com", result.exported)
+
     def test_invalid_requests_never_report_success(self):
         content = patterns_file(pattern_entry())
         cases = {
@@ -538,6 +603,71 @@ class PatternCheckTests(unittest.TestCase):
         )
         self.assertEqual(missing.returncode, 2)
         self.assertNotIn("Traceback", missing.stderr)
+
+
+class AuthorRankTests(unittest.TestCase):
+    def rank(self, authors, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "authors.json").write_text(
+                authors if isinstance(authors, str) else json.dumps(authors, ensure_ascii=False),
+                encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(AUTHOR_RANKER), "authors.json", *arguments],
+                cwd=directory, text=True, capture_output=True, check=False,
+            )
+
+    def authors(self, result):
+        return {entry["author"]: entry for entry in json.loads(result.stdout)["authors"]}
+
+    def test_results_are_judged_against_the_size_of_the_following(self):
+        # Raw likes pick the big account; the reader wants the one whose posts earn theirs.
+        result = self.rank([
+            {"author": "big", "followers": 540000, "likes": [2000] * 12},
+            {"author": "small", "followers": 800, "likes": [40] * 12},
+        ])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        authors = self.authors(result)
+        self.assertFalse(authors["big"]["consistent"])
+        self.assertTrue(authors["small"]["consistent"])
+        self.assertEqual(authors["small"]["median_likes_per_follower"], 0.05)
+        self.assertEqual(list(authors), ["small", "big"])
+
+    def test_one_hit_does_not_make_an_author_consistent(self):
+        # The typical post decides, so a single viral post cannot carry the rest.
+        result = self.rank([{"author": "one hit", "followers": 400,
+                             "likes": [18600] + [3] * 11}])
+        self.assertFalse(self.authors(result)["one hit"]["consistent"])
+
+    def test_too_little_to_judge_is_not_consistent_and_says_why(self):
+        strong = [500] * 12
+        cases = {
+            "tiny following": {"author": "a", "followers": 58, "likes": strong},
+            "few posts": {"author": "a", "followers": 5000, "likes": [5000] * 4},
+        }
+        for name, author in cases.items():
+            with self.subTest(name=name):
+                entry = self.authors(self.rank([author]))["a"]
+                self.assertFalse(entry["consistent"])
+                self.assertTrue(entry["why_not"])
+
+    def test_thresholds_are_the_readers_to_set(self):
+        author = [{"author": "a", "followers": 1000, "likes": [20] * 12}]
+        self.assertFalse(self.authors(self.rank(author))["a"]["consistent"])
+        self.assertTrue(self.authors(self.rank(author, "--min-rate", "0.02"))["a"]["consistent"])
+
+    def test_invalid_input_never_reports_success(self):
+        broken = {
+            "not a list": "{}",
+            "no followers": json.dumps([{"author": "a", "likes": [1]}]),
+            "likes not numbers": json.dumps([{"author": "a", "followers": 10, "likes": ["1.2万"]}]),
+            "same author twice": json.dumps([{"author": "a", "followers": 10, "likes": [1]}] * 2),
+            "not json": "followers: 10",
+        }
+        for name, content in broken.items():
+            with self.subTest(name=name):
+                result = self.rank(content)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
 
 def note(name, impressions, reads, **counts):

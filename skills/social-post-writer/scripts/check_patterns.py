@@ -11,12 +11,21 @@ from pathlib import Path
 # An entry holds the fields of a template in references/<platform>.md, so sharing is a copy.
 REQUIRED_FIELDS = ("Suits", "Shape", "Seen in", "Why it worked")
 SOURCES = "Sources"
-KNOWN_FIELDS = (*REQUIRED_FIELDS, "Vary it", SOURCES)
+REPEATS = "Repeated by"
+LIST_FIELDS = (REPEATS, SOURCES)
+KNOWN_FIELDS = (*REQUIRED_FIELDS, "Vary it", *LIST_FIELDS)
 
 # One author repeating a form is a habit; the bar asks for the form to recur across authors.
 MIN_POSTS = 3
 MIN_AUTHORS = 2
 BAR = f"{MIN_POSTS} posts by {MIN_AUTHORS} authors"
+# An author who keeps getting results from the form can stand in for the third post. The
+# follower floor and the rate are rank_authors.py's defaults for a consistent author.
+REPEAT_POSTS = 5
+REPEAT_FOLLOWERS = 200
+REPEAT_RATE = 0.025
+REPEAT_BAR = (f"{MIN_AUTHORS} authors, one of them repeating the form in {REPEAT_POSTS} posts "
+              f"at a median of {REPEAT_RATE} likes per follower with {REPEAT_FOLLOWERS} followers")
 
 # A quoted word can name a device, such as a title that says 「存」. A longer quotation is the
 # post's own wording, which a shared entry must not carry.
@@ -24,6 +33,9 @@ MAX_QUOTED = 10
 
 SEEN_IN = re.compile(
     r"(\d+) posts? by (\d+) authors?, read (\d{4}-\d{2}-\d{2})(?: to (\d{4}-\d{2}-\d{2}))?\.?"
+)
+REPEAT = re.compile(
+    r"(?:at least )?(\d+) of (\d+) posts seen, ([\d,]+) followers, median (\d+(?:\.\d+)?) likes per follower\.?"
 )
 FIELD = re.compile(r"- ([^:：]+)[:：]\s*(.*)")
 LINK = re.compile(r"https?://|www\.", re.IGNORECASE)
@@ -36,13 +48,14 @@ class Entry:
     name: str
     line: int
     fields: dict = field(default_factory=dict)
-    sources: list = field(default_factory=list)
+    lists: dict = field(default_factory=lambda: {name: [] for name in LIST_FIELDS})
     posts: int = 0
     authors: int = 0
+    repeated: bool = False
 
     @property
     def meets_bar(self):
-        return self.posts >= MIN_POSTS and self.authors >= MIN_AUTHORS
+        return self.authors >= MIN_AUTHORS and (self.posts >= MIN_POSTS or self.repeated)
 
 
 def parse(text):
@@ -63,8 +76,8 @@ def parse(text):
             platform = line[3:].strip() if line.startswith("## ") else None
         elif entry is None or not line.strip():
             continue
-        elif current_field == SOURCES and line.startswith(("  - ", "\t- ")):
-            entry.sources.append(line.strip()[2:])
+        elif current_field in LIST_FIELDS and line.startswith(("  - ", "\t- ")):
+            entry.lists[current_field].append(line.strip()[2:])
         elif match := FIELD.fullmatch(line.rstrip()):
             current_field, value = match.group(1).strip(), match.group(2)
             if current_field not in KNOWN_FIELDS:
@@ -74,7 +87,7 @@ def parse(text):
             else:
                 entry.fields[current_field] = value
         else:
-            errors.append(f"line {number}: expected '- Field: text' or an indented source")
+            errors.append(f"line {number}: expected '- Field: text' or an indented list item")
     return entries, errors
 
 
@@ -84,7 +97,8 @@ def check_entry(entry):
     errors = [f"{where}: missing field '{name}'"
               for name in (*REQUIRED_FIELDS, SOURCES) if name not in entry.fields]
     errors += [f"{where}: field '{name}' is empty"
-               for name, value in entry.fields.items() if name != SOURCES and not value.strip()]
+               for name, value in entry.fields.items()
+               if name not in LIST_FIELDS and not value.strip()]
     match = SEEN_IN.fullmatch(entry.fields.get("Seen in", "").strip())
     if "Seen in" in entry.fields and not match:
         errors.append(f"{where}: 'Seen in' must read like '{BAR}, read 2026-11-02 to 2026-12-20'")
@@ -100,22 +114,40 @@ def check_entry(entry):
                 errors.append(f"{where}: 'Seen in' dates are out of order")
         except ValueError:
             errors.append(f"{where}: 'Seen in' holds a date that does not exist")
-        if SOURCES in entry.fields and entry.posts != len(entry.sources):
+        sources = entry.lists[SOURCES]
+        if SOURCES in entry.fields and entry.posts != len(sources):
             errors.append(f"{where}: 'Seen in' says {entry.posts} posts but lists "
-                          f"{len(entry.sources)} sources")
+                          f"{len(sources)} sources")
+        if len(entry.lists[REPEATS]) > entry.authors:
+            errors.append(f"{where}: '{REPEATS}' lists more authors than 'Seen in' counts")
+    for item in entry.lists[REPEATS]:
+        repeat = REPEAT.fullmatch(item)
+        if not repeat:
+            errors.append(f"{where}: a '{REPEATS}' line must read like '8 of 30 posts seen, "
+                          "4,455 followers, median 0.10 likes per follower', with no name; a count may "
+                          "start with 'at least'")
+            continue
+        of_form, seen = int(repeat.group(1)), int(repeat.group(2))
+        if of_form > seen:
+            errors.append(f"{where}: {of_form} posts of the form cannot be among {seen} seen")
+        entry.repeated |= (of_form >= REPEAT_POSTS
+                           and int(repeat.group(3).replace(",", "")) >= REPEAT_FOLLOWERS
+                           and float(repeat.group(4)) >= REPEAT_RATE)
     return errors
 
 
 def shared_fields(entry):
-    return {name: entry.fields[name] for name in KNOWN_FIELDS
-            if name != SOURCES and name in entry.fields}
+    """The fields a shared entry keeps: everything but Sources, which names the posts."""
+    return {name: "\n".join(["", *(f"  - {item}" for item in entry.lists[name])])
+            if name in LIST_FIELDS else " " + entry.fields[name]
+            for name in KNOWN_FIELDS if name != SOURCES and name in entry.fields}
 
 
 def check_shareable(entry):
     """Name what stops an entry from being shared: the bar, a link, or a post's wording."""
     errors = []
     if not entry.meets_bar:
-        errors.append(f"'{entry.name}' is below the sharing bar of {BAR}")
+        errors.append(f"'{entry.name}' is below the sharing bar: {BAR}, or {REPEAT_BAR}")
     for name, value in {"name": entry.name, **shared_fields(entry)}.items():
         if LINK.search(value):
             errors.append(f"'{entry.name}': {name} holds a link; links belong under Sources")
@@ -128,7 +160,7 @@ def check_shareable(entry):
 
 def render_shared(entry):
     lines = [f"## {entry.platform}", "", f"### {entry.name}", ""]
-    lines += [f"- {name}: {value}" for name, value in shared_fields(entry).items()]
+    lines += [f"- {name}:{value}" for name, value in shared_fields(entry).items()]
     return "\n".join(lines) + "\n"
 
 
@@ -152,9 +184,10 @@ def main():
         errors += check_entry(entry)
 
     report = {
-        "sharing_bar": BAR,
+        "sharing_bar": f"{BAR}, or {REPEAT_BAR}",
         "entries": [{"platform": entry.platform, "name": entry.name, "posts": entry.posts,
-                     "authors": entry.authors, "meets_bar": entry.meets_bar}
+                     "authors": entry.authors, "repeated": entry.repeated,
+                     "meets_bar": entry.meets_bar}
                     for entry in entries],
     }
     if args.export:
