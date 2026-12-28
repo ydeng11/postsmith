@@ -48,6 +48,14 @@ Use $social-post-writer to fact-check this post and list sourced corrections wit
 
 Proofreading and fact-checking run only when requested; either can stand alone or accompany drafting. Preparing a post or image package does not authorize publishing.
 
+### Sharing a learned post pattern
+
+`social-post-writer` can learn a post form from posts you share and keep it in your project's `patterns.md`. The `## Templates` section of each file in `skills/social-post-writer/references/` is the shared copy that every install reads.
+
+To offer a pattern, ask the skill to share it. It exports the entry without its sources and opens an issue titled `social-post-writer pattern: <entry name>`. An entry must have been seen in 3 posts by 2 authors, and it carries no link and no line from a post.
+
+A contributed pattern counts as one observation, because its sources stay with the contributor and cannot be checked. It becomes a template once the maintainer or a second contributor has seen the same form, and the counts are then added together. The maintainer's own entries that meet the bar go in directly. Templates added this way give `Seen in` as counts and dates. The older templates cite their posts by link and have not been converted.
+
 Validate the repository with:
 
 ```bash

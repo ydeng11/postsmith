@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_post.py"
 PHOTO_PREP = ROOT / "skills" / "social-post-writer" / "scripts" / "prepare_photos.py"
+PATTERN_CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_patterns.py"
 
 
 class PostCheckTests(unittest.TestCase):
@@ -325,6 +326,163 @@ class PhotoPrepTests(unittest.TestCase):
             result = self.run_prep(directory, "IMG_1.png", "other/IMG_1.png", "--out", "post")
             self.assertEqual(result.returncode, 2)
             self.assertFalse(Path(directory, "post").exists())
+
+
+def pattern_entry(name="结论先行清单", seen_in="3 posts by 2 authors, read 2026-11-02 to 2026-12-20",
+                  sources=3, shape="the title gives the verdict and each item opens with its own."):
+    """One entry of a project's patterns file, in the fields the shipped templates use."""
+    lines = [
+        f"### {name}",
+        "",
+        "- Suits: a comparison of four to eight things the reader could buy.",
+        f"- Shape: {shape}",
+        f"- Seen in: {seen_in}",
+        "- Why it worked: the reader gets the answer before the reasons.",
+        "- Sources:",
+    ]
+    lines += [f"  - https://example.com/post/{index} (author {index}), read 2026-11-02, note"
+              for index in range(1, sources + 1)]
+    return "\n".join(lines) + "\n"
+
+
+def patterns_file(*entries):
+    return "# Patterns\n\nForms learned from shared posts.\n\n## Xiaohongshu\n\n" + "\n".join(entries)
+
+
+class PatternCheckTests(unittest.TestCase):
+    def run_patterns(self, content, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "patterns.md").write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(PATTERN_CHECKER), "patterns.md", *arguments],
+                cwd=root, text=True, capture_output=True, check=False,
+            )
+            exported = root / "share.md"
+            result.exported = exported.read_text(encoding="utf-8") if exported.exists() else None
+            return result
+
+    def entries(self, result):
+        return {entry["name"]: entry for entry in json.loads(result.stdout)["entries"]}
+
+    def test_a_form_seen_once_is_kept_locally_but_is_not_ready_to_share(self):
+        # Learning starts from one post; only sharing needs the form to have repeated.
+        result = self.run_patterns(patterns_file(
+            pattern_entry(seen_in="1 post by 1 author, read 2026-12-20", sources=1)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.entries(result)["结论先行清单"]["meets_bar"])
+
+    def test_the_sharing_bar_is_three_posts_by_two_authors(self):
+        # One author repeating a form is their habit, not a form that works on the platform.
+        result = self.run_patterns(patterns_file(
+            pattern_entry(name="ready"),
+            pattern_entry(name="one author", seen_in="3 posts by 1 author, read 2026-12-20"),
+            pattern_entry(name="two posts", seen_in="2 posts by 2 authors, read 2026-12-20",
+                          sources=2),
+        ))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entries = self.entries(result)
+        self.assertTrue(entries["ready"]["meets_bar"])
+        self.assertFalse(entries["one author"]["meets_bar"])
+        self.assertFalse(entries["two posts"]["meets_bar"])
+
+    def test_a_post_count_must_be_backed_by_that_many_recorded_sources(self):
+        # The count is the evidence other installers rely on, so it cannot exceed the record.
+        result = self.run_patterns(patterns_file(pattern_entry(sources=2)))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("3 posts but lists 2 sources", result.stdout)
+
+    def test_an_entry_that_cannot_be_copied_into_a_template_fails(self):
+        broken = {
+            "missing field": pattern_entry().replace("- Why it worked: the reader gets the "
+                                                     "answer before the reasons.\n", ""),
+            "unknown field": pattern_entry().replace("- Sources:", "- Likes: 4,000\n- Sources:"),
+            "more authors than posts": pattern_entry(
+                seen_in="3 posts by 4 authors, read 2026-12-20"),
+            "dates out of order": pattern_entry(
+                seen_in="3 posts by 2 authors, read 2026-12-20 to 2026-11-02"),
+            "impossible date": pattern_entry(seen_in="3 posts by 2 authors, read 2026-13-40"),
+            "evidence in prose": pattern_entry(seen_in="a few popular notes last month"),
+            "same name twice": pattern_entry() + "\n" + pattern_entry(),
+            "no platform heading": None,
+        }
+        for name, entry in broken.items():
+            with self.subTest(name=name):
+                content = pattern_entry() if entry is None else patterns_file(entry)
+                result = self.run_patterns(content)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertFalse(json.loads(result.stdout)["ok"])
+
+    def test_export_writes_the_entry_without_its_sources(self):
+        # Sources stay on the contributor's machine; what is shared names no post.
+        result = self.run_patterns(patterns_file(pattern_entry()),
+                                   "--export", "结论先行清单", "--out", "share.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("## Xiaohongshu", result.exported)
+        self.assertIn("### 结论先行清单", result.exported)
+        self.assertIn("- Seen in: 3 posts by 2 authors, read 2026-11-02 to 2026-12-20",
+                      result.exported)
+        self.assertIn("- Why it worked:", result.exported)
+        self.assertNotIn("Sources", result.exported)
+        self.assertNotIn("example.com", result.exported)
+
+    def test_export_refuses_an_entry_below_the_sharing_bar(self):
+        result = self.run_patterns(
+            patterns_file(pattern_entry(seen_in="2 posts by 2 authors, read 2026-12-20",
+                                        sources=2)),
+            "--export", "结论先行清单", "--out", "share.md")
+        self.assertEqual(result.returncode, 1)
+        self.assertIsNone(result.exported)
+        self.assertIn("3 posts by 2 authors", result.stdout)
+
+    def test_export_refuses_an_entry_that_would_carry_a_post_with_it(self):
+        # A link or a quoted line identifies the post and ships someone else's words.
+        carried = {
+            "link": "as in https://example.com/post/1, the title gives the verdict.",
+            "quoted line": "the title reads 「今年冬天吃了很多三文鱼饭」 and items follow.",
+        }
+        for name, shape in carried.items():
+            with self.subTest(name=name):
+                result = self.run_patterns(patterns_file(pattern_entry(shape=shape)),
+                                           "--export", "结论先行清单", "--out", "share.md")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIsNone(result.exported)
+
+    def test_export_allows_a_quoted_word_that_names_a_device(self):
+        # Saying a title uses 「存」 describes the form; it does not reproduce the post.
+        result = self.run_patterns(
+            patterns_file(pattern_entry(shape="the title says 「存」 and what the list is.")),
+            "--export", "结论先行清单", "--out", "share.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("「存」", result.exported)
+
+    def test_the_entry_the_skill_shows_as_its_example_is_one_the_checker_accepts(self):
+        # An agent copies this example; if it drifts from the checker, every new file fails.
+        skill = (PATTERN_CHECKER.parents[1] / "SKILL.md").read_text(encoding="utf-8")
+        example = next(block for block in skill.split("```markdown\n")[1:]
+                       if "- Sources:" in block).split("```")[0]
+        result = self.run_patterns(example, "--export", "结论先行清单 (a list that gives each "
+                                   "verdict first)", "--out", "share.md")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Sources", result.exported)
+
+    def test_invalid_requests_never_report_success(self):
+        content = patterns_file(pattern_entry())
+        cases = {
+            "unknown entry": ["--export", "no such form", "--out", "share.md"],
+            "export without a destination": ["--export", "结论先行清单"],
+        }
+        for name, arguments in cases.items():
+            with self.subTest(name=name):
+                result = self.run_patterns(content, *arguments)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIsNone(result.exported)
+        missing = subprocess.run(
+            [sys.executable, str(PATTERN_CHECKER), "no-such-patterns.md"],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(missing.returncode, 2)
+        self.assertNotIn("Traceback", missing.stderr)
 
 
 if __name__ == "__main__":
