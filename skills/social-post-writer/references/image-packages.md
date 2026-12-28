@@ -32,7 +32,18 @@ When the post already has a visual style, such as a published set or an earlier 
 
 Lay out each card's text in normal flow, for example as a column where the photo takes whatever height is left, not at fixed pixel offsets. Then longer text pushes the photo aside instead of running into it. Expect the author's edits to lengthen the text, and try the layout with a quarter more text before calling it done.
 
-After every render, check the geometry with code; a check that only looks for text past the card edge misses most failures. Every text box must sit inside the card and must not overlap another text box or a photo. The one exception is a cover headline set on its photo: keep it off the photo's subject. Flag any card with more than about 15% empty area, counting a blank column beside a short list as well as blank height. Run `check_post.py` on the rendered segments so that a leftover placeholder such as `{emoji:捂脸}` fails before export.
+After every render, check the geometry with code; a check that only looks for text past the card edge misses most failures. In the page that holds the cards, once fonts and images have loaded, collect each card's boxes with `scripts/card_boxes.js`, save them, and check them:
+
+```js
+await page.addScriptTag({ path: '<skill-dir>/scripts/card_boxes.js' });
+const cards = await page.evaluate(() => cardBoxes('.card'));   // your card selector
+```
+
+```bash
+python3 <skill-dir>/scripts/check_cards.py boxes.json
+```
+
+It fails when text leaves the card, overlaps other text or a photo, or has less than 4.5:1 contrast with the colour behind it. It warns when one blank block covers more than 15% of the card, which catches blank height and a blank column beside a short list. The one exception is a cover headline set on its photo: mark that element `data-over-photo` and keep it off the photo's subject. The report counts such text as `contrast_unchecked`, along with any text over a gradient, a see-through layer or no background colour at all, because a colour pair cannot describe it: look at every card with a count above zero. The collector sees a photo only as an `<img>`, so a picture set as a CSS background is neither checked for overlap nor counted as filling the card, and it ignores CSS `opacity`. Exit codes are `0` passed, `1` a check failed, `2` invalid input. Run `check_post.py` on the rendered segments so that a leftover placeholder such as `{emoji:捂脸}` fails before export.
 
 Plan page breaks around ideas, preserving the argument across cards. Add pages or rebalance type and spacing before dropping text. Fix an abrupt transition editorially only when copy edits are authorized. In layout-only mode, change composition rather than wording. Retain requested choices such as no headers or footers; do not introduce branding, page numbers, or citations by habit.
 

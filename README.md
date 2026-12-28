@@ -19,7 +19,7 @@ Install a skill by copying or symlinking its directory into the `skills/` folder
 
 - `consult-advisor`: explicitly launch a read-only Codex or Claude advisor session for a focused second opinion.
 - `music-collection-curator`: research an artist folder, recommend valuable releases with less overlap, flag discography gaps, and optionally build a verified curated copy. Requires Python 3.11+; optional `ffprobe` improves local metadata inspection.
-- `social-post-writer`: draft, revise, or adapt social media posts in your voice, with independently optional proofreading and fact-checking, plus optional image packages. Its validation helper uses the Python 3 standard library.
+- `social-post-writer`: draft, revise, or adapt social media posts in your voice, with independently optional proofreading and fact-checking, plus optional image packages and a review of how published posts did. Its helper scripts use the Python 3 standard library.
 
 Example invocations:
 

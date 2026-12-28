@@ -29,6 +29,18 @@ The last version adds no facts. It only puts them in order and lets one lead to 
 - Declarations: the publisher offers the labels 「笔记含AI合成内容」 and 「内容包含营销广告」 (publisher code). Tell the user to apply each one that is true. Undeclared AI content gets limited distribution, according to a [press report](https://www.thepaper.cn/newsDetail_forward_32599956) of the platform's announcement.
 - Contact details: phone numbers, WeChat IDs, links, QR codes and watermarks count as 导流 (steering users off the platform), and the penalties include 笔记限流. Hard rule. Keep them out of the text and the images. [社区规范](https://www.xiaohongshu.com/protocols/community-rule)
 
+## Wording the rules name
+
+The [社区规范](https://www.xiaohongshu.com/protocols/community-rule) (read 2026-12-28, in force since 2021-12-24) lists no banned words. It names kinds of content, and a note that breaks one may have its reach limited (限制展示范围) or be removed. `scripts/check_post.py --platform xiaohongshu` reports the wording below as `warnings`. A warning never fails the check: read each one with the author and decide.
+
+- `contact` (rule 3.2): a phone number, WeChat ID, email, link or QR code. Applies to every note, in the text and on the images. The scan reads text only, so look at the images yourself.
+- `trade` (rule 3.1): reselling words (代购, 转卖, 拼单) and high-risk selling (医美, 整形, 医疗器械). The author's own experience is fine. A note that sells is not.
+- `absolute` and `medical`: 国家级, 最高级 and 最佳 are the terms [广告法](https://www.gov.cn/guoqing/2021-10/29/content_5647620.htm) Article 9 names, and Article 17 bars medical wording such as 治疗, 根治 or 疗效 for anything that is not a medicine. That law binds advertising, so these matter when the note promotes something the author sells or was paid or gifted to show, and can be left alone in a diary note.
+
+The scan covers only these terms, and it misses a contact detail written to dodge it, such as a bare domain or a spelled-out number. The longer lists of 违禁词 that circulate have no official source, so do not present one as the platform's rule. When a claim is the problem, keep the author's experience and drop the promise: 「我用到第三天没那么干了」 is theirs to say, and 「三天修复」 is a claim about the product.
+
+Rule 4.1.4 also counts against a note that shows no real experience or leans on the seller's own wording. For a paid or gifted note, say so, apply the 「内容包含营销广告」 label above, and tell the author the platform has a separate rule for 推广笔记 that this reference has not read.
+
 ## How strong notes read
 
 The counts come from 26 notes read on the public web feed, each with at least 1,500 likes: 20 image notes and 6 videos. "Of 19" refers to the notes whose body has at least one sentence. The other 7 carry topics only.
@@ -123,11 +135,14 @@ First decide where the content lives. When the words are the content, look at th
 
 ## Before publishing
 
+The 社区规范 lists batch, high-frequency and machine posting as cheating (rule 4.4.3). Publish one note at a time through the editor, never through a script or an unofficial API. The rule does not say whether an agent filling the editor counts as machine posting, so tell the author that before the first time you publish for them.
+
 Check these once, before opening the editor:
 
 - Which browser you can control holds the author's sign-in, and which creator site they use: creator.xiaohongshu.com and creator.rednote.com sign in separately.
 - The upload files exist in a format and size the editor takes. Export them with the render, for example as JPGs under 10 MB, not at publish time. For the author's own photos, `scripts/prepare_photos.py --max-mb 10` writes them.
 - The body plus topics is under 1,000 by `scripts/check_post.py --platform xiaohongshu`. Without `--platform`, the script leaves out spaces and undercounts: one note counted 528 that way and 571 in the editor.
+- The same run reported no `warnings`, or the author has seen each one.
 - The copy is settled, emoji included. Any change after the editor is filled means retyping the body and linking every topic again.
 
 In the editor, type the topics last, in their final order, and pick each from the picker. When the picker has no candidate and offers 新建话题, the topic would be new and have no views: drop it or ask the author, and do not create it unasked. Fix a mistyped topic by deleting backward from its end; a forward delete removes the linked topics after it.

@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_post.py"
 PHOTO_PREP = ROOT / "skills" / "social-post-writer" / "scripts" / "prepare_photos.py"
 PATTERN_CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_patterns.py"
+NOTE_REVIEW = ROOT / "skills" / "social-post-writer" / "scripts" / "review_notes.py"
+CARD_CHECKER = ROOT / "skills" / "social-post-writer" / "scripts" / "check_cards.py"
 
 
 class PostCheckTests(unittest.TestCase):
@@ -211,6 +213,59 @@ class PostCheckTests(unittest.TestCase):
     def test_real_emoji_and_braces_free_text_pass_marker_check(self):
         result = self.run_checker({"body.txt": "卖完了😱，只能站着吃🤦"}, ["--body-file", "body.txt"])
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def wording(self, text, *arguments):
+        result = self.run_checker({"body.txt": text},
+                                  [*(arguments or ("--platform", "xiaohongshu")),
+                                   "--body-file", "body.txt"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["ok"])
+        return report["warnings"]
+
+    def test_xiaohongshu_wording_is_reported_with_its_rule_and_never_blocks(self):
+        # A hit is a reason for the author to look, not a verdict: the same word is fine
+        # in a diary note and risky in a note that promotes something.
+        warnings = self.wording("想要的加我微信 abc123\n这款是国家级的，还能治疗失眠，可代购")
+        self.assertEqual({(warning["category"], warning["term"]) for warning in warnings},
+                         {("contact", "加我微信"), ("absolute", "国家级"),
+                          ("medical", "治疗"), ("trade", "代购")})
+        for warning in warnings:
+            self.assertEqual(warning["field"], "body")
+            self.assertTrue(warning["rule"])
+
+    def test_everyday_wording_is_not_reported(self):
+        # These lines are the kind of note the skill writes most. A scan that fires on
+        # them would be ignored the first time it mattered.
+        self.assertEqual(self.wording(
+            "最好吃的还是最简单的，第一次用微信支付，vxworks 是别的东西。"
+            "参加微信读书的活动，调整形状，被治愈了 #治愈系"), [])
+
+    def test_the_ways_people_write_a_contact_detail_are_reported(self):
+        for text in ["微信：abc123", "加vxabc123", "+V abc", "v信 abc", "vx:abc", "138 1234 5678",
+                     "+8613812345678", "写信到abc@x.com找我玩", "见 https://example.com", "扫二维码"]:
+            with self.subTest(text=text):
+                self.assertEqual([warning["category"] for warning in self.wording(text)], ["contact"])
+        # The report names the detail, not the sentence around it.
+        self.assertEqual(self.wording("写信到abc@x.com找我玩")[0]["term"], "abc@x.com")
+
+    def test_wording_rules_are_xiaohongshu_rules_and_apply_to_no_other_platform(self):
+        self.assertEqual(self.wording("加我微信 abc123，国家级", "--platform", "x"), [])
+        result = self.run_checker({"body.txt": "加我微信 abc123，国家级"}, ["--body-file", "body.txt"])
+        self.assertEqual(json.loads(result.stdout)["warnings"], [])
+
+    def test_wording_on_a_card_is_reported_by_segment_without_blocking(self):
+        segments = json.dumps(["扫二维码进群", "很好吃"])
+        result = self.run_checker(
+            {"source.json": segments, "rendered.json": segments},
+            ["--platform", "xiaohongshu",
+             "--source-segments", "source.json", "--rendered-segments", "rendered.json"],
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            [(warning["field"], warning["term"]) for warning in json.loads(result.stdout)["warnings"]],
+            [("rendered segment 1", "二维码")],
+        )
 
     def test_invalid_inputs_never_report_success(self):
         files = {"empty.txt": " \n", "empty.json": "[]", "object.json": "{}",
@@ -483,6 +538,344 @@ class PatternCheckTests(unittest.TestCase):
         )
         self.assertEqual(missing.returncode, 2)
         self.assertNotIn("Traceback", missing.stderr)
+
+
+def note(name, impressions, reads, **counts):
+    return {"note": name, "impressions": impressions, "reads": reads, **counts}
+
+
+class NoteReviewTests(unittest.TestCase):
+    def run_review(self, notes, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = notes if isinstance(notes, str) else json.dumps(notes, ensure_ascii=False)
+            (root / "results.json").write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(NOTE_REVIEW), "results.json", *arguments],
+                cwd=root, text=True, capture_output=True, check=False,
+            )
+
+    def by_name(self, result):
+        return {entry["note"]: entry for entry in json.loads(result.stdout)["notes"]}
+
+    def test_rates_follow_the_funnel_reads_per_impression_then_actions_per_read(self):
+        result = self.run_review([note("a", 2000, 200, likes=20, saves=10, follows=1)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.by_name(result)["a"]["rates"],
+                         {"open": 0.1, "like": 0.1, "save": 0.05, "follow": 0.005})
+
+    def test_a_note_with_few_impressions_is_marked_unreadable_and_left_out_of_the_baseline(self):
+        # One like moves a small note's rate by whole points, so it must not shift the
+        # author's baseline or be judged against it.
+        notes = [note(str(index), 2000, 200, likes=20) for index in range(5)]
+        notes.append(note("small", 300, 150, likes=90))
+        result = self.run_review(notes)
+        report = json.loads(result.stdout)
+        small = self.by_name(result)["small"]
+        self.assertFalse(small["readable"])
+        self.assertNotIn("against_median", small)
+        self.assertEqual(report["medians"], {"open": 0.1, "like": 0.1})
+        self.assertEqual(report["readable_notes"], 5)
+
+    def test_no_baseline_is_given_from_fewer_than_five_readable_notes(self):
+        # A median of three notes is one note. The script refuses so that no pattern
+        # can be read from it.
+        result = self.run_review([note(str(index), 2000, 200, likes=20) for index in range(4)])
+        report = json.loads(result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIsNone(report["medians"])
+        self.assertTrue(any("4" in notice and "5" in notice for notice in report["notices"]))
+        self.assertTrue(all("against_median" not in entry for entry in report["notes"]))
+
+    def test_each_readable_note_is_compared_with_the_authors_own_median(self):
+        notes = [note(str(index), 2000, 200, saves=10) for index in range(4)]
+        notes.append(note("strong", 2000, 400, saves=40))
+        strong = self.by_name(self.run_review(notes))["strong"]
+        self.assertTrue(strong["readable"])
+        self.assertEqual(strong["against_median"], {"open": 2.0, "save": 2.0})
+
+    def test_the_floors_can_be_changed_and_are_reported(self):
+        result = self.run_review([note("a", 500, 50), note("b", 500, 100)],
+                                 "--min-impressions", "400", "--min-notes", "2")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["limits"],
+                         {"min_impressions": 400, "min_reads": 100, "min_notes": 2})
+        self.assertIsNone(report["medians"])
+        result = self.run_review([note("a", 500, 50), note("b", 500, 100)],
+                                 "--min-impressions", "400", "--min-reads", "40", "--min-notes", "2")
+        self.assertEqual(json.loads(result.stdout)["medians"], {"open": 0.15})
+
+    def test_a_widely_shown_note_that_almost_nobody_opened_is_unreadable(self):
+        # Two reads and one like is a 50% like rate that means nothing.
+        notes = [note(str(index), 2000, 200, likes=20) for index in range(5)]
+        notes.append(note("unopened", 1000, 2, likes=1))
+        result = self.run_review(notes)
+        self.assertFalse(self.by_name(result)["unopened"]["readable"])
+        self.assertEqual(json.loads(result.stdout)["medians"], {"open": 0.1, "like": 0.1})
+
+    def test_a_count_that_few_notes_have_gets_a_notice_instead_of_a_median(self):
+        notes = [note(str(index), 2000, 200, saves=10) for index in range(4)]
+        notes.append(note("no saves shown", 2000, 200))
+        report = json.loads(self.run_review(notes).stdout)
+        self.assertEqual(report["medians"], {"open": 0.1})
+        self.assertTrue(any(notice.startswith("save:") for notice in report["notices"]))
+
+    def test_the_results_file_the_skill_shows_as_its_example_is_one_the_script_accepts(self):
+        # An agent starts the author's results.json from this example.
+        reference = (NOTE_REVIEW.parents[1] / "references" / "post-review.md").read_text(encoding="utf-8")
+        example = reference.split("```json\n")[1].split("```")[0]
+        result = self.run_review(example)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(set(self.by_name(result)["石蟹的季节到了"]["rates"]),
+                         {"open", "like", "save", "comment", "share", "follow"})
+
+    def test_invalid_results_never_report_success(self):
+        cases = {
+            "not a list": {"note": "a"},
+            "empty list": [],
+            "missing reads": [{"note": "a", "impressions": 10}],
+            "missing name": [{"impressions": 10, "reads": 1}],
+            "negative count": [note("a", 10, 1, likes=-1)],
+            "count as text": [note("a", "5000+", 1)],
+            "duplicate name": [note("a", 10, 1), note("a", 20, 2)],
+            "not json": "{",
+        }
+        for name, notes in cases.items():
+            with self.subTest(name=name):
+                result = self.run_review(notes)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
+def text_box(x, y, w, h, color="#22323c", background="#ffffff", **extra):
+    return {"kind": "text", "x": x, "y": y, "w": w, "h": h,
+            "color": color, "background": background, **extra}
+
+
+def photo_box(x, y, w, h):
+    return {"kind": "photo", "x": x, "y": y, "w": w, "h": h}
+
+
+def card(*boxes, name="01"):
+    return {"name": name, "width": 1080, "height": 1440, "boxes": list(boxes)}
+
+
+FULL_CARD = (text_box(72, 80, 936, 500), photo_box(0, 640, 1080, 800))
+
+
+class CardCheckTests(unittest.TestCase):
+    def run_cards(self, cards, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = cards if isinstance(cards, str) else json.dumps(cards)
+            (root / "boxes.json").write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(CARD_CHECKER), "boxes.json", *arguments],
+                cwd=root, text=True, capture_output=True, check=False,
+            )
+
+    def report(self, *boxes):
+        result = self.run_cards([card(*boxes)])
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        return result.returncode, json.loads(result.stdout)
+
+    def test_a_card_with_text_beside_its_photo_passes(self):
+        code, report = self.report(*FULL_CARD)
+        self.assertEqual((code, report["ok"], report["errors"], report["warnings"]),
+                         (0, True, [], []))
+
+    def test_text_that_leaves_the_card_fails(self):
+        self.assertEqual(self.report(text_box(72, 80, 1008.2, 500), FULL_CARD[1])[0], 0)
+        for box in (text_box(72, 1300, 936, 200), text_box(900, 80, 300, 100),
+                    text_box(-4, 80, 300, 100)):
+            with self.subTest(box=box):
+                code, report = self.report(box, photo_box(0, 640, 1080, 600))
+                self.assertEqual(code, 1)
+                self.assertIn("outside", report["errors"][0])
+
+    def test_text_that_runs_into_other_text_or_a_photo_fails(self):
+        # Longer copy pushing into the photo is the failure an edge-only check misses.
+        code, report = self.report(text_box(72, 80, 936, 600), photo_box(0, 640, 1080, 800))
+        self.assertEqual(code, 1)
+        self.assertIn("photo", report["errors"][0])
+        code, report = self.report(text_box(72, 80, 936, 300), text_box(72, 360, 936, 200),
+                                   photo_box(0, 640, 1080, 800))
+        self.assertEqual(code, 1)
+        self.assertIn("text 1 overlaps text 2", report["errors"][0])
+
+    def test_boxes_that_only_touch_do_not_overlap(self):
+        # Two lines of one heading meet at a fractional pixel in a real render.
+        code, _ = self.report(text_box(72, 80, 936, 280.04), text_box(72, 360, 936, 280),
+                              photo_box(0, 640, 1080, 800))
+        self.assertEqual(code, 0)
+        code, _ = self.report(text_box(72, 80, 936, 281), text_box(72, 360, 936, 280),
+                              photo_box(0, 640, 1080, 800))
+        self.assertEqual(code, 1)
+
+    def test_a_headline_set_on_its_photo_is_allowed_and_reported_as_unchecked(self):
+        # The one exception: a cover headline on the photo. Its contrast cannot be
+        # computed from a colour pair, so the report says so instead of passing it.
+        code, report = self.report(
+            text_box(72, 80, 936, 300, background=None, over_photo=True),
+            photo_box(0, 0, 1080, 1440),
+        )
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["cards"][0]["contrast_unchecked"], 1)
+        code, report = self.report(
+            text_box(72, 80, 936, 300, over_photo=True), text_box(72, 200, 936, 300, over_photo=True),
+            photo_box(0, 0, 1080, 1440),
+        )
+        self.assertEqual(code, 1)
+
+    def test_text_too_faint_for_its_background_fails(self):
+        cases = {
+            "grey on white": text_box(72, 80, 936, 500, color="#999999"),
+            "computed-style colours": text_box(72, 80, 936, 500, color="rgb(153, 153, 153)",
+                                               background="rgb(255, 255, 255)"),
+            # Dark text made faint by its alpha, the usual way a readable colour fails.
+            "alpha text": text_box(72, 80, 936, 500, color="rgba(0, 0, 0, 0.4)"),
+        }
+        for name, box in cases.items():
+            with self.subTest(name=name):
+                code, report = self.report(box, photo_box(0, 640, 1080, 800))
+                self.assertEqual(code, 1)
+                self.assertIn("contrast", report["errors"][0])
+        code, _ = self.report(text_box(72, 80, 936, 500, color="rgba(0, 0, 0, 0.8)"),
+                              photo_box(0, 640, 1080, 800))
+        self.assertEqual(code, 0)
+
+    def test_the_contrast_floor_is_the_one_asked_for(self):
+        box = text_box(72, 80, 936, 500, color="#767676")  # 4.54:1 on white
+        self.assertEqual(self.run_cards([card(box, FULL_CARD[1])]).returncode, 0)
+        self.assertEqual(
+            self.run_cards([card(box, FULL_CARD[1])], "--min-contrast", "7").returncode, 1)
+
+    def test_a_large_blank_block_is_flagged_without_failing(self):
+        # Blank height under a short card, and a blank column beside a short list, are
+        # both one large empty block. Margins and gaps between paragraphs are not.
+        cases = {
+            "blank height": (text_box(72, 80, 936, 500), photo_box(0, 640, 1080, 300)),
+            "blank column": (text_box(72, 80, 400, 1280), photo_box(540, 80, 468, 500)),
+        }
+        for name, boxes in cases.items():
+            with self.subTest(name=name):
+                code, report = self.report(*boxes)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(report["warnings"]), 1)
+                self.assertGreater(report["cards"][0]["largest_blank"], 0.15)
+        _, report = self.report(*FULL_CARD)
+        self.assertLess(report["cards"][0]["largest_blank"], 0.15)
+
+    def test_every_card_is_checked_and_named(self):
+        result = self.run_cards([card(*FULL_CARD, name="01-cover"),
+                                 card(text_box(72, 1300, 936, 200), name="02-size")])
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertEqual([entry["name"] for entry in report["cards"]], ["01-cover", "02-size"])
+        self.assertTrue(report["errors"][0].startswith("02-size:"))
+
+    def test_invalid_boxes_never_report_success(self):
+        cases = {
+            "not a list": {"name": "01"},
+            "no cards": [],
+            "card without boxes": [{"name": "01", "width": 1080, "height": 1440, "boxes": []}],
+            "unknown kind": [card({"kind": "shape", "x": 0, "y": 0, "w": 1, "h": 1})],
+            "missing size": [card({"kind": "photo", "x": 0, "y": 0, "w": 10})],
+            "empty box": [card(photo_box(0, 0, 0, 10))],
+            "text without a colour": [card({"kind": "text", "x": 0, "y": 0, "w": 9, "h": 9})],
+            "unreadable colour": [card(text_box(0, 0, 9, 9, color="navy"))],
+            "alpha above one": [card(text_box(0, 0, 9, 9, color="rgba(0, 0, 0, 5)"))],
+            "position that is not a number": '[{"name": "01", "width": 1080, "height": 1440, '
+                                             '"boxes": [{"kind": "photo", "x": NaN, "y": 0, "w": 9, "h": 9}]}]',
+            "card without an end": '[{"name": "01", "width": Infinity, "height": 1440, '
+                                   '"boxes": [{"kind": "photo", "x": 0, "y": 0, "w": 9, "h": 9}]}]',
+            "not json": "[",
+        }
+        for name, cards in cases.items():
+            with self.subTest(name=name):
+                result = self.run_cards(cards)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
+BOX_COLLECTOR = CARD_CHECKER.with_name("card_boxes.js")
+COLLECT = """
+const { chromium } = require('playwright');
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent(process.argv[2]);
+  await page.addScriptTag({ path: process.argv[1] });
+  try { console.log(JSON.stringify(await page.evaluate(() => cardBoxes('.card')))); }
+  catch (error) { console.log(JSON.stringify({ error: String(error) })); }
+  await browser.close();
+})();
+"""
+CARD_STYLE = ("<style>*{margin:0}.card{position:relative;width:400px;height:600px}"
+              "p{font:20px/1.5 sans-serif;width:300px}</style>")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BoxCollectorTests(unittest.TestCase):
+    """Runs card_boxes.js in a browser. Needs Playwright where node can find it (NODE_PATH)."""
+
+    def collect(self, body):
+        result = subprocess.run(["node", "-e", COLLECT, str(BOX_COLLECTOR), CARD_STYLE + body],
+                                text=True, capture_output=True, check=False)
+        if result.returncode:
+            self.skipTest("Playwright or its browser is unavailable: "
+                          + (result.stderr.strip().splitlines() or ["no output"])[0])
+        return json.loads(result.stdout)
+
+    def check(self, cards):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "boxes.json"
+            path.write_text(json.dumps(cards), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(CARD_CHECKER), str(path)],
+                                    text=True, capture_output=True, check=False)
+            return result.returncode, json.loads(result.stdout)
+
+    def test_dark_text_on_a_black_card_fails_and_white_text_on_a_black_label_passes(self):
+        # A black or yellow background must not be mistaken for a transparent one.
+        cards = self.collect(
+            '<div class="card" id="dark" style="background:#000"><p style="color:#111">看不见</p></div>'
+            '<div class="card" id="label" style="background:#fff">'
+            '<p style="color:#fff;background:#000">标签</p></div>'
+            '<div class="card" id="yellow" style="background:#ff0"><p style="color:#fff">看不见</p></div>')
+        code, report = self.check(cards)
+        self.assertEqual(code, 1)
+        self.assertEqual([error.split(":")[0] for error in report["errors"]], ["dark", "yellow"])
+
+    def test_text_whose_background_is_not_one_solid_colour_is_left_unchecked(self):
+        cards = self.collect(
+            '<div class="card" style="background:#fff">'
+            '<p style="background:rgba(0,0,0,.1)">半透明</p>'
+            '<p style="color:#fff;background:linear-gradient(#000,#333)">渐变</p>'
+            '<p data-over-photo>图上</p></div>')
+        self.assertEqual([box["background"] for box in cards[0]["boxes"]], [None, None, None])
+        code, report = self.check(cards)
+        self.assertEqual((code, report["cards"][0]["contrast_unchecked"]), (0, 3))
+
+    def test_only_what_the_reader_sees_becomes_a_box(self):
+        # Hidden text and an inline emoji image must not stop the run or count as a photo.
+        cards = self.collect(
+            '<div class="card" style="background:#fff"><style>p{color:#222}</style>'
+            '<p style="display:none">藏起来</p>'
+            '<p>一行字 <img style="width:20px;height:20px" alt=""> <b>加粗</b></p>'
+            '<img style="position:absolute;left:0;top:300px;width:400px;height:300px" alt=""></div>')
+        self.assertEqual([box["kind"] for box in cards[0]["boxes"]], ["text", "photo"])
+        self.assertEqual(self.check(cards)[0], 0)
+
+    def test_two_tight_lines_of_one_heading_do_not_collide(self):
+        cards = self.collect(
+            '<div class="card" style="background:#fff"><h1 style="font:60px/1 serif">'
+            '<span style="display:block">第一行</span><span style="display:block">第二行</span>'
+            '</h1></div>')
+        self.assertEqual(self.check(cards)[0], 0)
+
+    def test_text_typed_straight_into_the_card_is_refused_not_skipped(self):
+        result = self.collect('<div class="card" id="c1">直接写的标题<p>正文</p></div>')
+        self.assertIn("card c1", result["error"])
 
 
 if __name__ == "__main__":

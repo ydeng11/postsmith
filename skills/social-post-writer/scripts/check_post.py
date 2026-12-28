@@ -40,6 +40,27 @@ _X_TOKEN = re.compile(
 # Author placeholders ({emoji:捂脸}), copy-file questions ({{问：…}}) and TODOs never ship.
 UNRESOLVED_MARKER = re.compile(r"\{\{|\}\}|emoji\s*[:：]|TODO|待补", re.IGNORECASE)
 
+# Wording a Xiaohongshu note is reported for, with the rule each group comes from. The
+# community rules were read on 2026-12-28 and name no word list, so the contact and trade
+# patterns cover the examples those rules give. The Advertising Law binds a note that
+# promotes something; its Article 9 names the three absolute terms, and the medical terms
+# are this script's examples of the 医疗用语 that Article 17 bars. A hit is a reason to
+# look, never a verdict, so it is a warning and changes no exit code.
+XIAOHONGSHU_WORDING = (
+    ("contact", "社区规范 3.2 导流行为: contact details, links and QR codes",
+     re.compile(r"微信\s*[:：号]|(?<![参增])加\s*我?\s*(?:微信|vx|wx|v(?![A-Za-z]))"
+                r"|[+＋]\s*v(?![A-Za-z])|v信|(?<![A-Za-z])(?:vx|wx)(?![A-Za-z])|二维码"
+                r"|(?<!\d)(?:\+?86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)"
+                r"|[A-Za-z0-9.+_-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+|https?://|www\.",
+                re.IGNORECASE)),
+    ("trade", "社区规范 3.1 交易行为: reselling and high-risk selling",
+     re.compile(r"代购|转卖|拼单|医美|(?<![调完])整形|医疗器械")),
+    ("absolute", "广告法 第九条(三): absolute terms in a note that promotes something",
+     re.compile(r"国家级|最高级|最佳")),
+    ("medical", "广告法 第十七条: medical terms for a product that is not a medicine",
+     re.compile(r"治疗|根治|疗效")),
+)
+
 
 def count_characters(text):
     """Count Unicode code points except whitespace, including punctuation and emoji."""
@@ -130,6 +151,13 @@ def find_markers(label, texts):
             for index, text in enumerate(texts, start=1) if UNRESOLVED_MARKER.search(text)]
 
 
+def find_wording(field, text):
+    """List each distinct term in the text that a Xiaohongshu rule names, with its rule."""
+    return [{"field": field, "category": category, "term": term, "rule": rule}
+            for category, rule, pattern in XIAOHONGSHU_WORDING
+            for term in dict.fromkeys(match.group() for match in pattern.finditer(text))]
+
+
 def read_segments(path):
     segments = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(segments, list) or not segments:
@@ -149,7 +177,8 @@ def main():
         "--platform", choices=sorted(PLATFORM_COUNTERS),
         help="count as this platform does: x weighs the body as X does (limit 280); "
              "xiaohongshu counts the title (limit 20) and the body with its topics "
-             "(limit 1000) as the web publisher does. "
+             "(limit 1000) as the web publisher does, and reports wording its rules name "
+             "as warnings. "
              "No limit is applied unless --max-title or --max-body is given.",
     )
     parser.add_argument("--source-segments", type=Path, help="frozen public text segments as JSON")
@@ -176,6 +205,7 @@ def main():
         "counting_convention": DEFAULT_CONVENTION,
         "counts": {},
         "errors": [],
+        "warnings": [],
     }
     conventions = {}
     try:
@@ -195,6 +225,8 @@ def main():
                 count = count_characters(text)
             report["counts"][label] = count
             report["errors"].extend(find_markers(label, [text]))
+            if args.platform == "xiaohongshu":
+                report["warnings"].extend(find_wording(label, text))
             limit = getattr(args, f"max_{label}")
             if limit is not None and count > limit:
                 report["errors"].append(f"{label} length {count} exceeds limit {limit}")
@@ -210,6 +242,9 @@ def main():
             }
             report["errors"].extend(errors)
             report["errors"].extend(find_markers("rendered segment", rendered))
+            if args.platform == "xiaohongshu":
+                for index, text in enumerate(rendered, start=1):
+                    report["warnings"].extend(find_wording(f"rendered segment {index}", text))
     except (OSError, UnicodeError, ValueError) as error:
         parser.error(str(error))
 
