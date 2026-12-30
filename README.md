@@ -29,7 +29,7 @@ The text checks need only Python 3 and its standard library. These optional feat
 
 | Feature | Needs |
 | --- | --- |
-| Preparing HEIC phone photos (`prepare_photos.py`) | macOS `sips`, run outside a sandboxed shell |
+| Preparing and cropping phone photos (`prepare_photos.py`) | Pillow, plus pillow-heif for HEIC: `python3 -m pip install Pillow pillow-heif` |
 | Rendering and checking image cards (`card_boxes.js`, `check_cards.py`) | A browser the agent can drive, such as Playwright or Chrome |
 | Publishing | A signed-in browser or service tool the agent can use |
 
@@ -59,7 +59,7 @@ skills/social-post-writer/
     check_post.py       # length targets (X and Xiaohongshu counted as they count), kept text, placeholders
     check_cards.py      # rendered card geometry: overflow, overlap, contrast, blank space
     card_boxes.js       # collects card boxes in the browser for check_cards.py
-    prepare_photos.py   # phone photos to a small JPEG to view and a full-size one to upload
+    prepare_photos.py   # phone photos to upload JPEGs without location data, cropped by recipe, plus copies to view
     check_patterns.py   # checks patterns.md and exports one entry for sharing
     rank_authors.py     # ranks authors by likes per follower
     review_notes.py     # each published note's rates against your own median

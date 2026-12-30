@@ -320,7 +320,26 @@ def write_png(path, width, height):
     )
 
 
-@unittest.skipUnless(shutil.which("sips"), "prepare_photos.py converts with macOS sips")
+def write_phone_jpeg(path, width, height, paint=None, orientation=1):
+    """Write a JPEG carrying what a phone photo carries: time, place, camera, XMP and a comment."""
+    from PIL import Image
+    image = Image.new("RGB", (width, height), "blue")
+    if paint:
+        image.paste("red", paint)
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110], exif[0x0112] = "Apple", "iPhone 15 Pro", orientation
+    exif.get_ifd(0x8769).update({0x9003: "2026:12:24 19:05:12", 0x9011: "-05:00"})
+    # 27°20'15.6" N, 82°31'48" W
+    exif.get_ifd(0x8825).update({1: "N", 2: (27.0, 20.0, 15.6), 3: "W", 4: (82.0, 31.0, 48.0)})
+    image.save(path, "JPEG", exif=exif, comment=b"Sarasota trip",
+               xmp=b"<x:xmpmeta xmlns:x='adobe:ns:meta/'>Siesta Key</x:xmpmeta>")
+
+
+def has_pillow():
+    return importlib.util.find_spec("PIL") is not None
+
+
+@unittest.skipUnless(has_pillow(), "prepare_photos.py needs Pillow")
 class PhotoPrepTests(unittest.TestCase):
     def run_prep(self, directory, *arguments):
         return subprocess.run(
@@ -382,6 +401,89 @@ class PhotoPrepTests(unittest.TestCase):
             result = self.run_prep(directory, "IMG_1.png", "other/IMG_1.png", "--out", "post")
             self.assertEqual(result.returncode, 2)
             self.assertFalse(Path(directory, "post").exists())
+
+    def test_the_report_says_when_and_where_and_the_upload_carries_neither(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            write_phone_jpeg(Path(directory, "IMG_1.jpg"), 400, 300)
+            result = self.run_prep(directory, "IMG_1.jpg", "--out", "post")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            [photo] = json.loads(result.stdout)["photos"]
+            self.assertEqual(photo["taken"], "2026-12-24T19:05:12-05:00")
+            self.assertEqual(photo["gps"], {"latitude": 27.337667, "longitude": -82.53})
+            self.assertEqual(photo["camera"], "Apple iPhone 15 Pro")
+            self.assertEqual(sorted(photo["removed_from_upload"]), ["comment", "exif", "gps", "xmp"])
+            for kind in ("upload", "view", "grid"):
+                path = Path(directory, photo[kind]["path"])
+                data = path.read_bytes()
+                for leak in (b"iPhone", b"Siesta Key", b"Sarasota", b"2026:12:24"):
+                    self.assertNotIn(leak, data, f"{kind} copy still holds {leak!r}")
+                with Image.open(path) as image:
+                    self.assertFalse(image.getexif(), f"{kind} copy still has EXIF")
+
+    def test_a_sideways_photo_is_turned_upright_before_its_rotation_tag_is_dropped(self):
+        # Orientation 6 means "turn 90° clockwise to view", so the stored top edge shows on the right.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            write_phone_jpeg(Path(directory, "IMG_1.jpg"), 400, 300, paint=(0, 0, 400, 60),
+                             orientation=6)
+            result = self.run_prep(directory, "IMG_1.jpg", "--out", ".")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            [photo] = json.loads(result.stdout)["photos"]
+            self.assertEqual((photo["upload"]["width"], photo["upload"]["height"]), (300, 400))
+            with Image.open(Path(directory, photo["upload"]["path"])) as image:
+                right, left = image.getpixel((290, 200)), image.getpixel((10, 200))
+            self.assertGreater(right[0], 200, "the stored top edge should show on the right")
+            self.assertGreater(left[2], 200, "the left edge should be the blue background")
+
+    def write_recipe(self, directory, entries):
+        Path(directory, "photos.json").write_text(json.dumps(entries), encoding="utf-8")
+
+    def test_a_recipe_crops_around_its_focus_and_stops_at_the_photo_edge(self):
+        # A 3:4 crop of an 800 x 600 photo is 450 x 600. Centred on column J it would run past
+        # the right edge, so it is pushed back to end there: x 350 to 800.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "photos").mkdir()
+            write_phone_jpeg(Path(directory, "photos", "IMG_1.jpg"), 800, 600,
+                             paint=(700, 0, 800, 600))
+            self.write_recipe(directory, [{"source": "photos/IMG_1.jpg", "aspect": "3:4",
+                                           "focus": "J5", "width": 300}])
+            result = self.run_prep(directory, "--recipe", "photos.json", "--out", "post")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            [photo] = json.loads(result.stdout)["photos"]
+            self.assertEqual(photo["crop"], {"aspect": "3:4", "box": [350, 0, 800, 600]})
+            self.assertEqual((photo["upload"]["width"], photo["upload"]["height"]), (300, 400))
+            with Image.open(Path(directory, photo["upload"]["path"])) as image:
+                self.assertGreater(image.getpixel((295, 200))[0], 200, "the red subject was cropped off")
+                self.assertGreater(image.getpixel((20, 200))[2], 200)
+            # The grid shows the whole photo, because focus cells name places in the original.
+            self.assertEqual((photo["grid"]["width"], photo["grid"]["height"]), (800, 600))
+
+    def test_a_recipe_the_photo_cannot_satisfy_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_phone_jpeg(Path(directory, "IMG_1.jpg"), 800, 600)
+            for entry, message in (
+                ({"source": "IMG_1.jpg", "aspect": "3:4", "focus": "A1:J1"}, "do not fit"),
+                ({"source": "IMG_1.jpg", "preset": "xiaohongshu"}, "unknown keys"),
+                ({"source": "IMG_1.jpg", "aspect": "3:4", "focus": "K1"}, "not a grid cell"),
+            ):
+                with self.subTest(entry=entry):
+                    self.write_recipe(directory, [entry])
+                    result = self.run_prep(directory, "--recipe", "photos.json", "--out", "post")
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(message, result.stderr)
+                    self.assertNotIn('"ok": true', result.stdout)
+
+    def test_a_crop_narrower_than_the_width_asked_is_kept_and_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            write_phone_jpeg(Path(directory, "IMG_1.jpg"), 800, 600)
+            self.write_recipe(directory, [{"source": "IMG_1.jpg", "aspect": "3:4", "width": 1080}])
+            result = self.run_prep(directory, "--recipe", "photos.json", "--out", ".")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["photos"][0]["upload"]["width"], 450)
+            self.assertIn("1080", report["warnings"][0])
 
 
 def pattern_entry(name="结论先行清单", seen_in="3 posts by 2 authors, read 2026-11-02 to 2026-12-20",

@@ -225,13 +225,26 @@ Keep private notes and sources separate from public copy. For a package delivere
 
 Read [image-packages.md](references/image-packages.md) when the user asks for image cards or a carousel to be made. Establish full text, highlights, or a split between cards and caption from the brief, or ask if the difference is unresolved. Use available design/rendering tools without requiring another particular skill. Planning in words what the media shows is part of drafting for the media-first platforms; rendering images and source research happen only on request. Select readable dimensions and pagination for the actual brief, verifying platform compatibility when needed. Keep the provenance of sourced images in a separate source record unless visible attribution is requested or required. Sourcing an image does not establish a license to reuse it; honor attribution requirements and never present sourced imagery as the author's own.
 
-Prepare the author's own photos once, in image order, when they are HEIC or will be uploaded:
+Prepare the author's own photos, in image order, before you read them and before any is uploaded:
 
 ```bash
 python3 <skill-dir>/scripts/prepare_photos.py IMG_1.HEIC IMG_2.HEIC --out <post-folder> --max-mb 10
 ```
 
-It writes a small JPEG of each to `<post-folder>/.work/view/` for you to read and a full-size JPEG to `<post-folder>/upload/` for the editor, and leaves the originals unchanged. It needs macOS `sips`, which fails inside a sandboxed shell, so run it outside the sandbox.
+For each photo it writes an upload JPEG to `<post-folder>/upload/`, turned the right way up and with its EXIF, GPS, XMP and comments removed. It also writes a small copy to `.work/view/` for you to read, and a copy of the whole photo with a labelled grid, columns A to J and rows 1 to 10, to `.work/grid/`. The report gives each photo's `taken` time, `gps` position and `camera`, and lists what was removed. Use `taken` to put events in order, and `gps` to tell places apart or to ask the author where a photo was taken. Never put a position in public copy unless the author names the place. The originals are not changed. It needs Pillow, plus pillow-heif for HEIC: `python3 -m pip install Pillow pillow-heif`.
+
+To crop a photo to the platform's shape, look at its grid copy, then write a recipe beside the copy file, one object per photo in image order, and pass it instead of the photos:
+
+```json
+[{"source": "IMG_1.HEIC", "aspect": "3:4", "focus": "D3:F6", "width": 1080},
+ {"source": "IMG_2.HEIC"}]
+```
+
+```bash
+python3 <skill-dir>/scripts/prepare_photos.py --recipe <post-folder>/photos.json --out <post-folder> --max-mb 10
+```
+
+`source` is relative to the recipe file. `aspect` crops to the largest box of that shape, taking the ratio from the platform's reference. `focus` names the grid cells that must stay in the box: one cell such as `E4`, or a range from its top-left to its bottom-right cell such as `D3:F6`. The crop is centred on them as far as the photo's edges allow. Cover the whole subject, including faces and any text in the photo that matters. `width` shrinks the upload to that many pixels wide and never enlarges it; a crop narrower than asked is kept at its own size and named in `warnings`. A photo with no `aspect` keeps its own shape. The script exits `2` for focus cells that cannot fit in the box or for an unknown key, and `1` when an upload is over `--max-mb`. Look at each `.work/view/` copy after cropping to check the subject survived, and rerun the recipe after any change instead of editing images by hand.
 
 Use code for counts and text preservation. State a count beside a draft only when the script returned it for that exact text, and count again after changing a word. Resolve `<skill-dir>` to this skill's directory:
 
