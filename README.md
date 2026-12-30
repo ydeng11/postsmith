@@ -1,44 +1,18 @@
-# agentskills
+# postsmith
 
-My personal library of installable skills for agents — Codex, Claude, or any agent runtime.
-
-```text
-skills/
-  <skill-name>/
-    SKILL.md
-    agents/openai.yaml
-    scripts/       # only when deterministic tooling is needed
-    references/    # only when optional detail should load on demand
-    assets/        # only when output files are reused
-tests/
-```
-
-Install a skill by copying or symlinking its directory into the `skills/` folder under your agent's skill home. For Codex that is `CODEX_HOME` (normally `~/.codex/skills/`); restart the agent afterwards so the skill catalog refreshes.
-
-## Skills
-
-- `consult-advisor`: explicitly launch a read-only Codex or Claude advisor session for a focused second opinion.
-- `music-collection-curator`: research an artist folder, recommend valuable releases with less overlap, flag discography gaps, and optionally build a verified curated copy. Requires Python 3.11+; optional `ffprobe` improves local metadata inspection.
-- `social-post-writer`: draft, revise, or adapt social media posts in your voice, with independently optional proofreading and fact-checking, plus optional image packages and a review of how published posts did. Its helper scripts use the Python 3 standard library.
-
-Example invocations:
+`social-post-writer` is an installable agent skill for Codex, Claude, or any agent runtime. It drafts, revises, or adapts social media posts in your voice for Xiaohongshu (RedNote), Instagram, Pinterest, Reddit and X. It can also proofread or fact-check a post, build an image package, learn post forms from posts you share, and review how your published posts did. Its helper scripts use only the Python 3 standard library.
 
 ```text
-Use $consult-advisor setup backend=codex model=gpt-5.6-sol effort=high.
-Use $consult-advisor backend=codex model=gpt-5.6-sol effort=high advice_type=planning to challenge this migration plan.
-Use $consult-advisor backend=claude model=opus effort=max advice_type=review to inspect this diff.
+skills/social-post-writer/
+  SKILL.md
+  agents/openai.yaml
+  scripts/       # post, card, photo and pattern checks
+  references/    # per-platform guides and templates, loaded on demand
 ```
 
-Saved backend/model/effort defaults are optional. Invocation settings always take precedence, and the skill never persists an enabled state.
+Install the skill by copying or symlinking `skills/social-post-writer` into the `skills/` folder under your agent's skill home. For Codex that is `CODEX_HOME` (normally `~/.codex/skills/`). Restart the agent afterwards so the skill catalog refreshes.
 
-For music curation:
-
-```text
-Use $music-collection-curator to assess "/music/Artist" and explain which releases are worth keeping.
-Use $music-collection-curator to build a conservative curated copy of "/music/Artist" in "/music/Curated".
-```
-
-For social posts:
+## Usage
 
 ```text
 Use $social-post-writer to turn these notes into a casual Xiaohongshu post. Ask me questions before drafting.
@@ -48,7 +22,7 @@ Use $social-post-writer to fact-check this post and list sourced corrections wit
 
 Proofreading and fact-checking run only when requested; either can stand alone or accompany drafting. Preparing a post or image package does not authorize publishing.
 
-### Sharing a learned post pattern
+## Sharing a learned post pattern
 
 `social-post-writer` can learn a post form from posts you share and keep it in your project's `patterns.md`. The `## Templates` section of each file in `skills/social-post-writer/references/` is the shared copy that every install reads.
 
@@ -56,11 +30,10 @@ To offer a pattern, ask the skill to share it. It exports the entry without its 
 
 A contributed pattern counts as one observation, because its sources stay with the contributor and cannot be checked. It becomes a template once the maintainer or a second contributor has seen the same form, and the counts are then added together. The maintainer's own entries that meet the bar go in directly. Templates added this way give `Seen in` as counts and dates. The older templates cite their posts by link and have not been converted.
 
-Validate the repository with:
+## Validation
 
 ```bash
-python3 -m unittest discover -s tests -v
-uv run --with pyyaml python ~/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/consult-advisor
-uv run --with pyyaml python ~/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/music-collection-curator
 uv run --with pyyaml python ~/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/social-post-writer
 ```
+
+Behavior cases for fresh-thread checks live in `tests/fixtures/social_post_writer/behavior-cases.json`; results and benchmarks are under `.planning/validation/social-post-writer/`.

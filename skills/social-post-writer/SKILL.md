@@ -211,7 +211,7 @@ python3 <skill-dir>/scripts/check_patterns.py patterns.md --export "<entry name>
 
 The export holds the entry without its sources and keeps the `Repeated by` lines. It is refused when the entry is below the bar, or when a field outside `Sources` holds a link or quotes more than ten characters. Reword the entry; never edit the export to get past a refusal.
 
-Preparing the export does not authorize sending it. When the user asks to send it, open an issue at https://github.com/ydeng11/agentskills titled `social-post-writer pattern: <entry name>`, with the exported file as its body and nothing from `Sources`. Tell the user that a shared pattern counts as one observation and joins the templates once the maintainer or a second contributor has seen the same form, so it may wait.
+Preparing the export does not authorize sending it. When the user asks to send it, open an issue at https://github.com/ydeng11/postsmith titled `social-post-writer pattern: <entry name>`, with the exported file as its body and nothing from `Sources`. Tell the user that a shared pattern counts as one observation and joins the templates once the maintainer or a second contributor has seen the same form, so it may wait.
 
 ## Review published posts, when requested
 
